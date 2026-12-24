@@ -22,16 +22,29 @@ function stripJsonFences(text) {
 }
 
 function safeParseJson(text) {
-  const cleaned = stripJsonFences(text);
+  const cleaned = stripJsonFences(text).replace(/,\s*([}\]])/g, '$1');
   try {
     return JSON.parse(cleaned);
-  } catch {
+  } catch (firstErr) {
     const firstBrace = cleaned.indexOf('{');
     const lastBrace = cleaned.lastIndexOf('}');
     if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      const sliced = cleaned.slice(firstBrace, lastBrace + 1).replace(/,\s*([}\]])/g, '$1');
+      try {
+        return JSON.parse(sliced);
+      } catch (secondErr) {
+        const parseErr = new Error(
+          `Phản hồi JSON từ Gemini bị lỗi cú pháp hoặc bị cắt ngắn (${secondErr.message}). Hãy thử giảm bớt số câu hỏi hoặc thử lại.`
+        );
+        parseErr.statusCode = 502;
+        throw parseErr;
+      }
     }
-    throw new Error('Phản hồi từ Gemini không phải định dạng JSON hợp lệ.');
+    const parseErr = new Error(
+      `Phản hồi từ Gemini không phải định dạng JSON hợp lệ (${firstErr.message}).`
+    );
+    parseErr.statusCode = 502;
+    throw parseErr;
   }
 }
 
@@ -92,7 +105,7 @@ async function invokeSingleModel({ apiKey, model, systemInstruction, userPrompt,
   const generationConfig = {
     temperature,
     responseMimeType: 'application/json',
-    maxOutputTokens: 8192,
+    maxOutputTokens: 16384,
   };
 
   // Cap thinking budget on Gemini 2.5 / 3.x models to avoid 100s+ timeouts
@@ -144,6 +157,15 @@ async function invokeSingleModel({ apiKey, model, systemInstruction, userPrompt,
     throw apiErr;
   }
 
+  const finishReason = data?.candidates?.[0]?.finishReason;
+  if (finishReason === 'MAX_TOKENS') {
+    const truncErr = new Error(
+      `Đề thi quá dài khiến Gemini (${model}) bị cắt ngắn giữa chừng (MAX_TOKENS). Hãy thử giảm số câu hoặc dùng model hỗ trợ đầu ra dài hơn.`
+    );
+    truncErr.statusCode = 502;
+    throw truncErr;
+  }
+
   const candidateText = data?.candidates?.[0]?.content?.parts
     ?.map((p) => p.text || '')
     .join('\n')
@@ -182,7 +204,7 @@ async function callGenerateContent({ apiKey, model, systemInstruction, userPromp
     } catch (err) {
       lastError = err;
       const status = err?.statusCode;
-      const retryable = status === 503 || status === 429 || status === 504 || status === 404;
+      const retryable = status === 502 || status === 503 || status === 429 || status === 504 || status === 404;
       if (!retryable || i === candidates.length - 1) {
         throw err;
       }
@@ -238,9 +260,9 @@ Quy tắc bắt buộc:
 1. Chỉ dựa trên nội dung tài liệu nguồn được cung cấp; tuyệt đối không tự bịa kiến thức ngoài phạm vi tài liệu. Gắn đúng "sourceId" của từng câu vào một trong các mã nguồn hợp lệ.
 2. Phân bổ câu hỏi đều và hợp lý trên các tài liệu được chọn.
 3. Nếu nội dung có công thức toán học, vật lý, hóa học hoặc ký hiệu đặc biệt, viết bằng LaTeX inline $...$ (không dùng dấu $ cho ký hiệu kỹ thuật không phải toán học hoặc tiền tệ, hãy bọc trong backticks khi cần).
-4. Với MỖI câu trắc nghiệm, bắt buộc có đúng 4 phương án A, B, C, D, CHỈ 1 đáp án đúng ("isCorrect": true), và giải thích ngắn gọn, rõ ràng vì sao từng phương án A, B, C, D ĐÚNG hay SAI.
-5. Với MỖI câu tự luận, bắt buộc có "modelAnswer" đầy đủ và "rubric" chia thành 3–4 ý độc lập ("có ý nào có điểm ý đó"), có tổng "weightRatio" bằng 1.0, kèm "expectedKeywords".
-6. Chỉ trả về JSON hợp lệ theo đúng schema yêu cầu.`;
+4. Với MỖI câu trắc nghiệm, bắt buộc có đúng 4 phương án A, B, C, D, CHỈ 1 đáp án đúng ("isCorrect": true), và giải thích ngắn gọn (1–2 câu súc tích) vì sao từng phương án A, B, C, D ĐÚNG hay SAI.
+5. Với MỖI câu tự luận, bắt buộc có "modelAnswer" súc tích, trọng tâm và "rubric" chia thành 3–4 ý độc lập ("có ý nào có điểm ý đó"), có tổng "weightRatio" bằng 1.0, kèm "expectedKeywords".
+6. Chỉ trả về JSON hợp lệ, tuyệt đối không dùng dấu phẩy thừa cuối mảng/object (no trailing commas), không viết dấu nháy kép chưa escape bên trong chuỗi JSON.`;
 
   const userPrompt = `Hãy tạo một đề **${examTypeLabel}** dựa trên ${sources.length} tài liệu sau đây.
 Cấu hình:
