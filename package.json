@@ -10,7 +10,8 @@
     "dev:client": "vite",
     "build": "vite build",
     "start": "node server/index.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "extract:builtin": "node scripts/extract-builtin.mjs"
   },
   "dependencies": {
     "cors": "^2.8.5",

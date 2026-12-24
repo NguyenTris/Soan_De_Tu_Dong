@@ -15,6 +15,7 @@ export interface ServerConfig {
   availableModels: ModelInfo[];
   lythuyetDir: string;
   builtinCount: number;
+  isServerless?: boolean;
 }
 
 export interface SourceDocument {

@@ -1,10 +1,23 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { fileURLToPath } from 'node:url';
 import mammoth from 'mammoth';
 import { BUILTIN_CHAPTER_MAP, DATA_DIR, LYTHUYET_DIR } from './config.mjs';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
 const CACHE_FILE = path.join(DATA_DIR, 'builtin-sources-cache.json');
+const BUNDLED_DATA_URL = new URL('./builtin-nt532-data.json', import.meta.url);
+
+let cachedPdfJs = null;
+
+async function getPdfJs() {
+  if (!cachedPdfJs) {
+    cachedPdfJs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  }
+  return cachedPdfJs;
+}
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were',
@@ -49,7 +62,7 @@ export function extractKeywords(text, limit = 12) {
 }
 
 export async function extractPdfBuffer(buffer) {
-  // Always convert Node Buffer to a plain Uint8Array backed by its slice
+  const pdfjsLib = await getPdfJs();
   const uint8 = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   const loadingTask = pdfjsLib.getDocument({
     data: uint8,
@@ -130,6 +143,16 @@ export async function extractDocumentBuffer(buffer, filename) {
   throw new Error(`Định dạng tệp "${ext}" chưa được hỗ trợ. Chỉ nhận .pdf, .docx, .md, .txt.`);
 }
 
+async function readBundledData() {
+  try {
+    const raw = await fs.readFile(BUNDLED_DATA_URL, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 async function readCacheFile() {
   try {
     const raw = await fs.readFile(CACHE_FILE, 'utf-8');
@@ -141,8 +164,13 @@ async function readCacheFile() {
 }
 
 async function writeCacheFile(entries) {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(CACHE_FILE, JSON.stringify(entries, null, 2), 'utf-8');
+  if (process.env.VERCEL === '1') return;
+  try {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    await fs.writeFile(CACHE_FILE, JSON.stringify(entries, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn(`[sources] Không thể ghi cache cục bộ: ${err.message}`);
+  }
 }
 
 function makeSlugId(filename) {
@@ -156,7 +184,51 @@ function makeSlugId(filename) {
   );
 }
 
+function buildFallbackOnlySources() {
+  return Object.entries(BUILTIN_CHAPTER_MAP)
+    .map(([filename, meta]) => {
+      const text = meta.fallbackSummary || '';
+      return {
+        id: meta.sourceId,
+        filename,
+        name: filename,
+        order: meta.order,
+        chapterLabel: meta.chapterLabel,
+        chapterTitle: meta.chapterTitle,
+        topicTag: meta.topicTag,
+        fileType: 'pdf',
+        size: 0,
+        mtimeMs: Date.now(),
+        pageCount: 1,
+        wordCount: text.split(/\s+/).filter(Boolean).length,
+        charCount: text.length,
+        keywords: extractKeywords(text, 10),
+        preview: text.slice(0, 420),
+        text,
+        usedFallback: true,
+        isBuiltin: true,
+        uploadedAt: new Date().toISOString(),
+      };
+    })
+    .sort((a, b) => a.order - b.order);
+}
+
 export async function loadBuiltinSources(forceReindex = false) {
+  // Fast path: bundled JSON data for Vercel Serverless & zero-cost local startup
+  if (!forceReindex) {
+    const bundled = await readBundledData();
+    if (bundled && bundled.length > 0) {
+      return bundled;
+    }
+  }
+
+  // On Vercel, filesystem does not contain local LyThuyet PDFs
+  if (process.env.VERCEL === '1') {
+    const bundled = await readBundledData();
+    if (bundled && bundled.length > 0) return bundled;
+    return buildFallbackOnlySources();
+  }
+
   let filenames = [];
   try {
     const dirEntries = await fs.readdir(LYTHUYET_DIR, { withFileTypes: true });
@@ -165,7 +237,8 @@ export async function loadBuiltinSources(forceReindex = false) {
       .map((entry) => entry.name);
   } catch (err) {
     console.warn(`[sources] Không đọc được thư mục LyThuyet (${LYTHUYET_DIR}): ${err.message}`);
-    return [];
+    const bundled = await readBundledData();
+    return bundled || buildFallbackOnlySources();
   }
 
   const cached = forceReindex ? [] : await readCacheFile();
@@ -249,7 +322,19 @@ export async function loadBuiltinSources(forceReindex = false) {
 
   if (cacheDirty || results.length !== cached.length) {
     await writeCacheFile(results);
-    console.log(`[sources] Đã lưu bộ nhớ đệm ${results.length} tài liệu NT532.`);
+    // Keep bundled JSON synced locally when reindexing
+    if (forceReindex) {
+      try {
+        await fs.writeFile(
+          path.join(__dirname, 'builtin-nt532-data.json'),
+          JSON.stringify(results, null, 2),
+          'utf-8'
+        );
+      } catch {
+        // ignore
+      }
+    }
+    console.log(`[sources] Đã cập nhật ${results.length} tài liệu NT532.`);
   }
 
   return results;

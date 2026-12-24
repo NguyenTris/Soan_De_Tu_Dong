@@ -106,9 +106,21 @@ web-app/
 
 ---
 
-## Lộ trình hoàn thiện tiếp theo
+## Deploy lên Vercel
 
-- [ ] Hoàn thiện UI kéo-thả upload & xem trước toàn văn tài liệu (`Step1Sources`)
-- [ ] Kết nối trực tiếp form tạo đề với `POST /api/exams/generate` (`Step2Config`)
-- [ ] Hoàn thiện đồng hồ đếm ngược, tự lưu nháp & chế độ Giảng viên (`Step3Exam`)
-- [ ] Hiển thị chi tiết giải thích A/B/C/D, bảng chấm từng ý tự luận & Ma trận kiến thức đầy đủ (`Step4Results`, `KnowledgeDashboard`)
+Dự án đã được cấu hình sẵn để chạy trên cả **Local** và **Vercel Serverless** (kèm `vercel.json`, `api/index.mjs`, và dữ liệu 11 slide NT532 đã trích xuất sẵn tại `server/builtin-nt532-data.json`).
+
+1. Import repo `NguyenTris/Soan_De_Tu_Dong` vào Vercel.
+2. Trong **Project Settings → Environment Variables**, thêm `GEMINI_API_KEY` (tùy chọn — nếu chưa đặt, người dùng vẫn có thể nhập key cá nhân trên giao diện hoặc dùng chế độ Demo/Offline).
+3. Lịch sử làm bài, bản nháp và tài liệu người dùng tải thêm được lưu an toàn trong `localStorage` của trình duyệt (có nút **Xuất/Nhập sao lưu JSON**).
+
+---
+
+## Trạng thái phiên bản v1.0
+
+- [x] Đóng gói & trích xuất sẵn 11 bài giảng PDF môn NT532 (`server/builtin-nt532-data.json`)
+- [x] UI kéo-thả upload & xem trước toàn văn tài liệu (`Step1Sources`)
+- [x] Kết nối form tạo đề với `POST /api/exams/generate` (`Step2Config`)
+- [x] Đồng hồ đếm ngược, tự lưu nháp & chế độ Giảng viên (`Step3Exam`)
+- [x] Giải thích chi tiết A/B/C/D, chấm tự luận theo từng ý, Ma trận % kiến thức & sao lưu JSON (`Step4Results`, `KnowledgeDashboard`)
+- [x] Hỗ trợ deploy Vercel Serverless (`vercel.json`, `api/index.mjs`)
