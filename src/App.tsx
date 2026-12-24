@@ -521,7 +521,7 @@ export default function App() {
       </main>
 
       <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
-        NT532 IoT Exam Studio v1.0 — Trường ĐH Công nghệ Thông tin (UIT · ĐHQG-HCM)
+        Exam Studio v1.0 — Trường ĐH Công nghệ Thông tin (UIT · ĐHQG-HCM)
       </footer>
 
       <ApiSettingsModal

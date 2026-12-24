@@ -301,7 +301,7 @@ function buildExamPrintHtml(exam: Exam, includeAnswers: boolean, attempt?: Attem
   ${mcqHtml}
   ${essayHtml}
   <div class="footer-note">
-    — HẾT — &nbsp;|&nbsp; Xuất từ NT532 IoT Exam Studio &nbsp;|&nbsp; Nguồn sinh đề: ${escapeHtml(exam.engineLabel)}
+    — HẾT — &nbsp;|&nbsp; Xuất từ Exam Studio &nbsp;|&nbsp; Nguồn sinh đề: ${escapeHtml(exam.engineLabel)}
   </div>
   <script>
     window.addEventListener('load', function () {

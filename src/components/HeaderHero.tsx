@@ -31,7 +31,7 @@ export function HeaderHero({
           </div>
           <div>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight leading-snug">
-              NT532 IoT Exam Studio
+              Exam Studio
             </h1>
             <p className="text-sm text-slate-300 mt-0.5">
               Hệ thống Tạo Đề Kiểm Tra &amp; Đánh Giá Kiến Thức Môn Công nghệ IoT Nâng cao
