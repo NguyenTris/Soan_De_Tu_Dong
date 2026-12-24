@@ -79,13 +79,13 @@ export async function testAndListModels(apiKey) {
     }))
     .filter((m) => !/embedding|imagen|veo|tts|audio|live|aqa/i.test(m.id));
 
-  // Rank recommended Gemini 2.5 / 2.0 models first
+  // Rank recommended Gemini 3.x / 2.5 models first
   const priority = (id) => {
-    if (id === 'gemini-2.5-flash') return 1;
-    if (id === 'gemini-2.5-pro') return 2;
-    if (id === 'gemini-2.0-flash') return 3;
-    if (id.includes('2.5')) return 4;
-    if (id.includes('2.0')) return 5;
+    if (id === 'gemini-3.8-flash') return 1;
+    if (id === 'gemini-2.5-flash') return 2;
+    if (id === 'gemini-2.5-pro') return 3;
+    if (id.includes('3.')) return 4;
+    if (id.includes('2.5')) return 5;
     if (id.includes('flash')) return 6;
     if (id.includes('pro')) return 7;
     return 10;
@@ -182,7 +182,7 @@ async function invokeSingleModel({ apiKey, model, systemInstruction, userPrompt,
 
 async function callGenerateContent({ apiKey, model, systemInstruction, userPrompt, temperature = 0.45 }) {
   const chosenModel = model || DEFAULT_MODEL;
-  const fallbackPool = ['gemini-2.5-flash', 'gemini-2.0-flash'].filter((m) => m !== chosenModel);
+  const fallbackPool = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-pro'].filter((m) => m !== chosenModel);
   const candidates = [chosenModel, ...fallbackPool];
 
   let lastError = null;

@@ -21,19 +21,19 @@ export const DEFAULT_MODEL = 'gemini-2.5-flash';
 
 export const AVAILABLE_MODELS = [
   {
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash',
+    description: 'Mới nhất & nhanh nhất — Khuyên dùng cho tạo đề và chấm bài',
+  },
+  {
     id: 'gemini-2.5-flash',
     label: 'Gemini 2.5 Flash',
-    description: 'Nhanh & cân bằng — Khuyên dùng cho tạo đề và chấm bài hằng ngày',
+    description: 'Nhanh & cân bằng — Dự phòng ổn định',
   },
   {
     id: 'gemini-2.5-pro',
     label: 'Gemini 2.5 Pro',
     description: 'Suy luận sâu — Phù hợp đề cuối kỳ & chấm tự luận nâng cao',
-  },
-  {
-    id: 'gemini-2.0-flash',
-    label: 'Gemini 2.0 Flash',
-    description: 'Ổn định, tiết kiệm quota API',
   },
 ];
 

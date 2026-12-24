@@ -42,19 +42,19 @@ import {
 
 const FALLBACK_MODELS: ModelInfo[] = [
   {
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash',
+    description: 'Mới nhất & nhanh nhất — Khuyên dùng',
+  },
+  {
     id: 'gemini-2.5-flash',
     label: 'Gemini 2.5 Flash',
-    description: 'Nhanh & cân bằng — Khuyên dùng',
+    description: 'Nhanh & cân bằng — Dự phòng ổn định',
   },
   {
     id: 'gemini-2.5-pro',
     label: 'Gemini 2.5 Pro',
     description: 'Suy luận sâu — Đề cuối kỳ & chấm tự luận',
-  },
-  {
-    id: 'gemini-2.0-flash',
-    label: 'Gemini 2.0 Flash',
-    description: 'Ổn định, tiết kiệm quota',
   },
 ];
 
