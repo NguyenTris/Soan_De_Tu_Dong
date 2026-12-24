@@ -1,0 +1,38 @@
+{
+  "name": "nt532-exam-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "NT532 Advanced IoT Exam Generator & Knowledge Assessment Studio",
+  "scripts": {
+    "dev": "concurrently -k \"node --watch server/index.mjs\" \"vite\"",
+    "dev:server": "node --watch server/index.mjs",
+    "dev:client": "vite",
+    "build": "vite build",
+    "start": "node server/index.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "katex": "^0.16.21",
+    "lucide-react": "^0.475.0",
+    "mammoth": "^1.9.0",
+    "multer": "^1.4.5-lts.2",
+    "pdfjs-dist": "^4.10.38",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.9",
+    "@types/katex": "^0.16.7",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "tailwindcss": "^4.0.9",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}
