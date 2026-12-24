@@ -86,9 +86,19 @@ export async function testAndListModels(apiKey) {
   };
 }
 
-async function callGenerateContent({ apiKey, model, systemInstruction, userPrompt, temperature = 0.45 }) {
-  const chosenModel = model || DEFAULT_MODEL;
-  const url = `${GEMINI_BASE}/models/${encodeURIComponent(chosenModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+async function invokeSingleModel({ apiKey, model, systemInstruction, userPrompt, temperature = 0.45, timeoutMs = 75000 }) {
+  const url = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const generationConfig = {
+    temperature,
+    responseMimeType: 'application/json',
+    maxOutputTokens: 8192,
+  };
+
+  // Cap thinking budget on Gemini 2.5 / 3.x models to avoid 100s+ timeouts
+  if (/(2\.5|3\.)/.test(model)) {
+    generationConfig.thinkingConfig = { thinkingBudget: 1024 };
+  }
 
   const payload = {
     system_instruction: {
@@ -100,22 +110,38 @@ async function callGenerateContent({ apiKey, model, systemInstruction, userPromp
         parts: [{ text: userPrompt }],
       },
     ],
-    generationConfig: {
-      temperature,
-      responseMimeType: 'application/json',
-    },
+    generationConfig,
   };
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  const data = await res.json().catch(() => ({}));
+  let res;
+  let data = {};
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    data = await res.json().catch(() => ({}));
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      const timeoutErr = new Error(`Model ${model} phản hồi quá lâu (hết ${Math.round(timeoutMs / 1000)}s).`);
+      timeoutErr.statusCode = 504;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+
   if (!res.ok) {
     const msg = data?.error?.message || `HTTP ${res.status}`;
-    throw new Error(`Gemini API (${chosenModel}) báo lỗi: ${msg}`);
+    const apiErr = new Error(`Gemini API (${model}) báo lỗi: ${msg}`);
+    apiErr.statusCode = res.status;
+    throw apiErr;
   }
 
   const candidateText = data?.candidates?.[0]?.content?.parts
@@ -124,15 +150,52 @@ async function callGenerateContent({ apiKey, model, systemInstruction, userPromp
     .trim();
 
   if (!candidateText) {
-    throw new Error('Gemini không trả về nội dung (có thể bị giới hạn an toàn hoặc hết quota).');
+    const emptyErr = new Error(`Gemini (${model}) không trả về nội dung (có thể bị giới hạn an toàn hoặc hết quota).`);
+    emptyErr.statusCode = 502;
+    throw emptyErr;
   }
 
   return safeParseJson(candidateText);
 }
 
-function buildBalancedContext(sources, maxTotalChars = 88000) {
+async function callGenerateContent({ apiKey, model, systemInstruction, userPrompt, temperature = 0.45 }) {
+  const chosenModel = model || DEFAULT_MODEL;
+  const fallbackPool = ['gemini-2.5-flash', 'gemini-2.0-flash'].filter((m) => m !== chosenModel);
+  const candidates = [chosenModel, ...fallbackPool];
+
+  let lastError = null;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const currentModel = candidates[i];
+    try {
+      const data = await invokeSingleModel({
+        apiKey,
+        model: currentModel,
+        systemInstruction,
+        userPrompt,
+        temperature,
+      });
+      const fallbackWarning =
+        i > 0
+          ? `Model ${chosenModel} đang quá tải hoặc phản hồi chậm; hệ thống đã tự động chuyển sang ${currentModel} để hoàn tất.`
+          : null;
+      return { data, usedModel: currentModel, fallbackWarning };
+    } catch (err) {
+      lastError = err;
+      const status = err?.statusCode;
+      const retryable = status === 503 || status === 429 || status === 504 || status === 404;
+      if (!retryable || i === candidates.length - 1) {
+        throw err;
+      }
+      console.warn(`[gemini] ${currentModel} lỗi (${status}), tự động thử model dự phòng tiếp theo...`);
+    }
+  }
+
+  throw lastError || new Error('Không thể gọi Gemini API.');
+}
+
+function buildBalancedContext(sources, maxTotalChars = 36000) {
   const count = Math.max(1, sources.length);
-  const perSourceBudget = Math.max(2000, Math.floor(maxTotalChars / count));
+  const perSourceBudget = Math.max(1500, Math.floor(maxTotalChars / count));
 
   return sources
     .map((src) => {
@@ -141,7 +204,7 @@ function buildBalancedContext(sources, maxTotalChars = 88000) {
       if (fullText.length > perSourceBudget) {
         const head = Math.floor(perSourceBudget * 0.65);
         const tail = perSourceBudget - head;
-        excerpt = `${fullText.slice(0, head)}\n\n[...lược bớt phần giữa để cân đối token...]\n\n${fullText.slice(-tail)}`;
+        excerpt = `${fullText.slice(0, head)}\n\n[...lược bớt phần giữa để tối ưu tốc độ...]\n\n${fullText.slice(-tail)}`;
       }
       return `=== [SOURCE_ID: ${src.id}] | [CHAPTER: ${src.chapterTitle || src.name}] ===\n${excerpt}`;
     })
@@ -156,47 +219,47 @@ export async function generateExamWithGemini({ apiKey, model, sources, config })
     regular: 'Kiểm tra Thường xuyên',
     midterm: 'Kiểm tra Giữa kỳ',
     final: 'Kiểm tra Cuối kỳ',
-    review: 'Ôn tập Trọng tâm các chương còn yếu',
+    review: 'Ôn tập Trọng tâm các phần còn yếu',
   };
   const examTypeLabel = examTypeMap[config.examType] || 'Kiểm tra ôn tập';
   const difficultyMap = {
     easy: 'Cơ bản (nhớ & hiểu khái niệm)',
     medium: 'Trung bình (hiểu & vận dụng)',
-    hard: 'Nâng cao (phân tích, tính toán công thức & thiết kế kiến trúc)',
+    hard: 'Nâng cao (phân tích, đánh giá & giải quyết vấn đề)',
     mixed: 'Phân hóa đa mức độ (Dễ – Trung bình – Khó)',
   };
 
   const contextBlock = buildBalancedContext(sources);
   const validIds = sources.map((s) => s.id);
 
-  const systemInstruction = `Bạn là Phó Giáo Sư đại học môn IoT (NT532 – Advanced Internet of Things Technology, UIT – ĐHQG-HCM) với hơn 30 năm kinh nghiệm giảng dạy và nghiên cứu.
-Nhiệm vụ: Tạo đề kiểm tra chuẩn học thuật bằng tiếng Việt (giữ nguyên thuật ngữ chuyên ngành tiếng Anh phổ biến như MQTT, CoAP, QoS, AoI, DTCR, Digital Twin, ZigBee, LoRaWAN, TinyML, Edge AI...).
+  const systemInstruction = `Bạn là Giảng viên đại học & Chuyên gia thiết kế đề kiểm tra – đánh giá học thuật với hơn 30 năm kinh nghiệm giảng dạy.
+Nhiệm vụ: Tự động nhận diện lĩnh vực/chuyên ngành từ các tài liệu nguồn người dùng cung cấp (có thể là bất kỳ môn học nào: CNTT, Kỹ thuật, Kinh tế, Luật, Y học, Ngoại ngữ, Khoa học cơ bản, Xã hội...) và tạo đề kiểm tra chuẩn học thuật, chính xác, bằng ngôn ngữ phù hợp (ưu tiên tiếng Việt, giữ nguyên thuật ngữ chuyên ngành gốc khi cần thiết).
 Quy tắc bắt buộc:
-1. Chỉ dựa trên nội dung tài liệu nguồn được cung cấp; gắn đúng "sourceId" của từng câu vào một trong các mã nguồn hợp lệ.
+1. Chỉ dựa trên nội dung tài liệu nguồn được cung cấp; tuyệt đối không tự bịa kiến thức ngoài phạm vi tài liệu. Gắn đúng "sourceId" của từng câu vào một trong các mã nguồn hợp lệ.
 2. Phân bổ câu hỏi đều và hợp lý trên các tài liệu được chọn.
-3. Công thức toán học / ký hiệu viết bằng LaTeX inline $...$ (ví dụ: $L_{e2e}$, $PDR_{e2e} = \\prod PDR_{ij}$, $W = \\frac{1}{\\mu - \\lambda}$). Không dùng dấu $ cho cú pháp MQTT kiểu $share/... (hãy bọc trong backticks \`$share/...\`).
-4. Với MỖI câu trắc nghiệm, bắt buộc có đúng 4 phương án A, B, C, D, CHỈ 1 đáp án đúng ("isCorrect": true), và giải thích rõ ràng vì sao từng phương án A, B, C, D ĐÚNG hay SAI.
+3. Nếu nội dung có công thức toán học, vật lý, hóa học hoặc ký hiệu đặc biệt, viết bằng LaTeX inline $...$ (không dùng dấu $ cho ký hiệu kỹ thuật không phải toán học hoặc tiền tệ, hãy bọc trong backticks khi cần).
+4. Với MỖI câu trắc nghiệm, bắt buộc có đúng 4 phương án A, B, C, D, CHỈ 1 đáp án đúng ("isCorrect": true), và giải thích ngắn gọn, rõ ràng vì sao từng phương án A, B, C, D ĐÚNG hay SAI.
 5. Với MỖI câu tự luận, bắt buộc có "modelAnswer" đầy đủ và "rubric" chia thành 3–4 ý độc lập ("có ý nào có điểm ý đó"), có tổng "weightRatio" bằng 1.0, kèm "expectedKeywords".
-6. Chỉ trả về JSON hợp lệ theo schema yêu cầu.`;
+6. Chỉ trả về JSON hợp lệ theo đúng schema yêu cầu.`;
 
-  const userPrompt = `Hãy tạo một đề **${examTypeLabel}** môn NT532 dựa trên ${sources.length} tài liệu sau đây.
+  const userPrompt = `Hãy tạo một đề **${examTypeLabel}** dựa trên ${sources.length} tài liệu sau đây.
 Cấu hình:
 - Số câu Trắc nghiệm: ${mcqCount}
 - Số câu Tự luận: ${essayCount}
 - Mức độ khó: ${difficultyMap[difficulty] || difficultyMap.mixed}
 - Danh sách sourceId hợp lệ: ${JSON.stringify(validIds)}
-${config.customPrompt ? `- Yêu cầu bổ sung từ giảng viên: ${config.customPrompt}` : ''}
+${config.customPrompt ? `- Yêu cầu bổ sung từ người dùng: ${config.customPrompt}` : ''}
 
 Trả về JSON đúng cấu trúc:
 {
-  "title": "Tiêu đề đề kiểm tra ngắn gọn, trang trọng",
+  "title": "Tiêu đề đề kiểm tra ngắn gọn, phản ánh đúng chủ đề tài liệu",
   "mcqQuestions": [
     {
       "sourceId": "mã thuộc danh sách sourceId hợp lệ",
-      "topicName": "Tên chương tương ứng",
+      "topicName": "Tên chương / tài liệu tương ứng",
       "difficulty": "easy | medium | hard",
       "sourceRef": "Tên tài liệu / phần tham chiếu",
-      "question": "Nội dung câu hỏi (có thể chứa LaTeX $...$)",
+      "question": "Nội dung câu hỏi",
       "options": [
         { "key": "A", "text": "Nội dung", "isCorrect": false, "explanation": "Sai. Vì..." },
         { "key": "B", "text": "Nội dung", "isCorrect": true, "explanation": "Đúng. Vì..." },
@@ -209,7 +272,7 @@ Trả về JSON đúng cấu trúc:
   "essayQuestions": [
     {
       "sourceId": "mã thuộc danh sách sourceId hợp lệ",
-      "topicName": "Tên chương tương ứng",
+      "topicName": "Tên chương / tài liệu tương ứng",
       "difficulty": "easy | medium | hard",
       "sourceRef": "Tên tài liệu / phần tham chiếu",
       "question": "Nội dung câu hỏi tự luận rõ ràng, có chiều sâu",
@@ -228,7 +291,7 @@ Trả về JSON đúng cấu trúc:
 ===== NỘI DUNG TÀI LIỆU NGUỒN =====
 ${contextBlock}`;
 
-  const parsed = await callGenerateContent({
+  const { data: parsed, usedModel, fallbackWarning } = await callGenerateContent({
     apiKey,
     model,
     systemInstruction,
@@ -249,7 +312,7 @@ ${contextBlock}`;
           key: ['A', 'B', 'C', 'D'][options.length],
           text: 'Phương án nhiễu không hợp lệ',
           isCorrect: false,
-          explanation: 'Sai. Không phù hợp với nội dung bài giảng.',
+          explanation: 'Sai. Không phù hợp với nội dung tài liệu.',
         });
       }
       // Guarantee exactly 1 correct option
@@ -265,8 +328,8 @@ ${contextBlock}`;
         explanation:
           String(opt.explanation || '').trim() ||
           (optIdx === chosenCorrect
-            ? 'Đúng theo tài liệu bài giảng.'
-            : 'Sai. Chưa phản ánh đúng bản chất trong tài liệu bài giảng.'),
+            ? 'Đúng theo tài liệu nguồn.'
+            : 'Sai. Chưa phản ánh đúng bản chất trong tài liệu nguồn.'),
       }));
 
       return {
@@ -305,15 +368,15 @@ ${contextBlock}`;
     });
 
   return {
-    title: parsed.title || config.title || `${examTypeLabel} – NT532 IoT`,
+    title: parsed.title || config.title || `${examTypeLabel}`,
     examType: config.examType || 'regular',
     durationMinutes: Number(config.durationMinutes || 30),
     difficulty,
     sourceIds: validIds,
     sourceNames: sources.map((s) => s.chapterTitle || s.name),
     engineUsed: 'gemini',
-    engineLabel: `Google ${model || DEFAULT_MODEL}`,
-    warnings: [],
+    engineLabel: `Google ${usedModel || DEFAULT_MODEL}`,
+    warnings: fallbackWarning ? [fallbackWarning] : [],
     createdAt: new Date().toISOString(),
     mcqQuestions: cleanMcq,
     essayQuestions: cleanEssay,
@@ -363,11 +426,11 @@ export async function gradeEssaysWithGemini({ apiKey, model, essayQuestions = []
     };
   }
 
-  const systemInstruction = `Bạn là Phó Giáo Sư môn IoT (NT532) đang chấm bài tự luận của sinh viên.
+  const systemInstruction = `Bạn là Giảng viên đại học & Chuyên gia đánh giá học thuật đang chấm bài tự luận của học viên (tự động thích ứng với đúng môn học và lĩnh vực của câu hỏi).
 Nguyên tắc chấm BẮT BUỘC: **"Có ý nào có điểm ý đó"**.
 - Chấm ĐỘC LẬP từng tiêu chí trong barem ("rubric").
-- Nếu sinh viên trình bày đúng bản chất của ý (dù diễn đạt khác từ ngữ trong đáp án mẫu): "status": "full", cho tối đa điểm tiêu chí đó.
-- Nếu trình bày đúng một phần hoặc thiếu chi tiết/công thức: "status": "partial", cho điểm tương xứng (khoảng 30%–70% điểm tiêu chí).
+- Nếu học viên trình bày đúng bản chất của ý (dù diễn đạt khác từ ngữ trong đáp án mẫu): "status": "full", cho tối đa điểm tiêu chí đó.
+- Nếu trình bày đúng một phần hoặc thiếu chi tiết/công thức/dẫn chứng: "status": "partial", cho điểm tương xứng (khoảng 30%–70% điểm tiêu chí).
 - Nếu sai bản chất hoặc không đề cập: "status": "missing", cho 0 điểm.
 - Nhận xét ngắn gọn, khách quan, mang tính sư phạm bằng tiếng Việt.
 - Chỉ trả về JSON hợp lệ.`;
@@ -408,7 +471,7 @@ DỮ LIỆU CHẤM:
 ${JSON.stringify(payloadForPrompt, null, 2)}`;
 
   try {
-    const parsed = await callGenerateContent({
+    const { data: parsed } = await callGenerateContent({
       apiKey,
       model,
       systemInstruction,

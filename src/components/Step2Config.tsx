@@ -320,7 +320,7 @@ export function Step2Config({
           rows={2}
           value={config.customPrompt}
           onChange={(e) => onChange({ ...config, customPrompt: e.target.value })}
-          placeholder="Ví dụ: Tập trung vào câu hỏi tính toán AoI, PDR nối tiếp, M/M/1 và so sánh MQTT với CoAP..."
+          placeholder="Ví dụ: Tập trung vào các khái niệm cốt lõi, câu hỏi tình huống thực tế hoặc bài tập tính toán theo tài liệu đã chọn..."
           className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
         />
       </label>

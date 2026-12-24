@@ -295,6 +295,19 @@ app.delete('/api/sources/:id', async (req, res) => {
   }
 });
 
+// Friendly 405 handlers when someone navigates directly to POST endpoints via browser GET
+app.get('/api/exams/generate', (_req, res) => {
+  res.status(405).json({
+    error: 'Endpoint này chỉ hỗ trợ phương thức POST từ giao diện Exam Studio.',
+  });
+});
+
+app.get('/api/exams/grade', (_req, res) => {
+  res.status(405).json({
+    error: 'Endpoint này chỉ hỗ trợ phương thức POST từ giao diện Exam Studio.',
+  });
+});
+
 // Exam generation (stateless: accepts both built-in sourceIds & client customSources)
 app.post('/api/exams/generate', async (req, res) => {
   try {
@@ -379,7 +392,7 @@ app.post('/api/exams/generate', async (req, res) => {
     res.json({ exam });
   } catch (err) {
     console.error('[generate] Error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err?.statusCode || 500).json({ error: err.message });
   }
 });
 
@@ -481,7 +494,7 @@ app.post('/api/exams/grade', async (req, res) => {
     res.json({ attempt, analytics });
   } catch (err) {
     console.error('[grade] Error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err?.statusCode || 500).json({ error: err.message });
   }
 });
 

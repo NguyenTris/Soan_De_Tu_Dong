@@ -8,7 +8,7 @@
   ],
   "functions": {
     "api/index.mjs": {
-      "maxDuration": 120,
+      "maxDuration": 300,
       "includeFiles": "server/builtin-nt532-data.json"
     }
   }
